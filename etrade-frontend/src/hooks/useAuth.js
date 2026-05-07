@@ -1,6 +1,16 @@
-import { useState, useCallback } from "react"
+import { useCallback, useState } from "react"
 import { useNavigate } from "react-router-dom"
+import { authApi } from "../api/authApi"
 import { authStore } from "../store/authStore"
+import { ROLES } from "../utils/roleUtils"
+
+function getRedirectPath(role) {
+    if (role === ROLES.EXPORTATEUR) return "/dashboard"
+    if (role === ROLES.BANQUE_EXPORTATEUR) return "/analyse"
+    if (role === ROLES.BANQUE_IMPORTATEUR) return "/reglement"
+    if (role === ROLES.ADMINISTRATEUR) return "/admin"
+    return "/dashboard"
+}
 
 export function useAuth() {
     const navigate = useNavigate()
@@ -10,61 +20,22 @@ export function useAuth() {
     const login = useCallback(async (username, password) => {
         setLoading(true)
         setError(null)
+
         try {
-            // Appel direct Keycloak — pas besoin d'authApi
-            const response = await fetch(
-                'http://localhost:8180/realms/etrade/protocol/openid-connect/token',
-                {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body: new URLSearchParams({
-                        grant_type: 'password',
-                        client_id: 'etrade-frontend',
-                        username,
-                        password,
-                    })
-                }
-            )
+            const data = await authApi.login(username, password)
+            const user = authStore.save(data)
 
-            if (!response.ok) {
-                const err = await response.json()
-                throw new Error(err.error_description || 'Identifiant ou mot de passe incorrect')
-            }
-
-            const data = await response.json()
-
-            // Décode le JWT pour extraire les rôles
-            const payload = JSON.parse(atob(data.access_token.split('.')[1]))
-            const roles = payload.realm_access?.roles || []
-            const appRoles = ['EXPORTATEUR', 'BANQUE_EXPORTATEUR', 'BANQUE_IMPORTATEUR', 'ADMINISTRATEUR']
-            const userRole = roles.find(r => appRoles.includes(r)) || 'EXPORTATEUR'
-
-            // Sauvegarde dans localStorage
-            localStorage.setItem('etrade_access_token', data.access_token)
-            localStorage.setItem('etrade_refresh_token', data.refresh_token)
-            localStorage.setItem('etrade_role', userRole)
-            localStorage.setItem('etrade_username', payload.preferred_username)
-
-            // Redirection selon le rôle
-            if (userRole === 'EXPORTATEUR')           navigate('/dashboard', { replace: true })
-            else if (userRole === 'BANQUE_EXPORTATEUR') navigate('/analyse', { replace: true })
-            else if (userRole === 'BANQUE_IMPORTATEUR') navigate('/reglement', { replace: true })
-            else if (userRole === 'ADMINISTRATEUR')     navigate('/admin', { replace: true })
-            else navigate('/dashboard', { replace: true })
-
+            navigate(getRedirectPath(user?.role), { replace: true })
         } catch (err) {
-            setError(err.message || 'Identifiant ou mot de passe incorrect')
+            setError(err.message || "Identifiant ou mot de passe incorrect")
         } finally {
             setLoading(false)
         }
     }, [navigate])
 
     const logout = useCallback(() => {
-        localStorage.removeItem('etrade_access_token')
-        localStorage.removeItem('etrade_refresh_token')
-        localStorage.removeItem('etrade_role')
-        localStorage.removeItem('etrade_username')
-        navigate('/login', { replace: true })
+        authStore.clear()
+        navigate("/login", { replace: true })
     }, [navigate])
 
     return {
